@@ -85,7 +85,7 @@ webApiCandidates <- function(atlasBaseUrl = NULL, configured = Sys.getenv("PEGAS
   }
   if (!isBlank(atlasBaseUrl)) {
     root <- atlasRoot(atlasBaseUrl)
-    sibling <- if (grepl("/atlas$", root, ignore.case = TRUE)) sub("/atlas$", "/WebAPI", root, ignore.case = TRUE)
+    sibling <- if (grepl("/atlas[0-9]*$", root, ignore.case = TRUE)) sub("/atlas[0-9]*$", "/WebAPI", root, ignore.case = TRUE)
     candidates <- c(candidates, sibling, paste0(urlOrigin(root), "/WebAPI"), paste0(root, "/WebAPI"))
   }
   unique(candidates)
@@ -153,17 +153,49 @@ cachedResolveWebApi <- function(atlasBaseUrl, configured = Sys.getenv("PEGASUS_W
   result
 }
 
-# Atlas cohort ids typed as "123", "123, 456" or "123 456"; also takes the URL of an Atlas cohort definition page.
-# Returns the distinct ids in the order given, and the parts that are not ids.
+# The cohort id in an Atlas or WebAPI link, NA when there is none to be sure of. Takes the number after a cohort
+# definition segment in any of its spellings (#/cohortdefinition/123/definition, Atlas 3's #/cohorts/123,
+# /cohort-definitions/123, /WebAPI/cohortdefinition/123), then an id= query parameter, then the only number in the link's path.
+atlasIdFromLink <- function(link) {
+  link <- tryCatch(utils::URLdecode(link), error = function(e) link)
+  path <- sub("^[A-Za-z][A-Za-z0-9+.-]*://[^/#?]*", "", link)
+  segment <- regmatches(path, regexec("/cohort(s|[_-]?definitions?)/+([0-9]+)", path, ignore.case = TRUE))[[1]]
+  if (length(segment) == 3) {
+    return(as.integer(segment[3]))
+  }
+  query <- regmatches(path, regexec("[?&](cohort[_-]?(definition[_-]?)?)?id=([0-9]+)", path, ignore.case = TRUE))[[1]]
+  if (length(query) == 4) {
+    return(as.integer(query[4]))
+  }
+  numbers <- regmatches(path, gregexpr("(?<=/)[0-9]+(?=/|$|\\?)", path, perl = TRUE))[[1]]
+  if (length(unique(numbers)) == 1) as.integer(numbers[1]) else NA_integer_
+}
+
+# Atlas cohort ids typed as "123", "123, 456" or "123 456", or as links to Atlas cohort definition pages (several can
+# be mixed). Returns the distinct ids in the order given, the parts that are neither an id nor a link with one, and the
+# addresses (scheme and host) of the links, which say which Atlas they came from.
 parseAtlasIds <- function(text) {
   if (is.null(text) || !nzchar(trimws(text))) {
-    return(list(ids = integer(0), invalid = character(0)))
+    return(list(ids = integer(0), invalid = character(0), hosts = character(0)))
   }
-  text <- gsub("[^,;[:space:]]*cohortdefinition/([0-9]+)[^,;[:space:]]*", "\\1", text, ignore.case = TRUE)
+  # Zero-width and non-breaking spaces come along when links are copied from chat apps and documents.
+  text <- gsub("[\u200B\u200C\u200D\uFEFF]", "", text, perl = TRUE)
+  text <- gsub("\u00A0", " ", text, fixed = TRUE)
   parts <- strsplit(trimws(text), "[,;[:space:]]+")[[1]]
+  parts <- gsub("^[<(\\[\"']+|[>)\\]\"'.]+$", "", parts[nzchar(parts)], perl = TRUE)
   parts <- parts[nzchar(parts)]
-  isId <- grepl("^[0-9]+$", parts) & suppressWarnings(as.numeric(parts)) > 0
-  list(ids = unique(as.integer(parts[isId])), invalid = parts[!isId])
+  ids <- vapply(parts, function(part) {
+    if (grepl("^[0-9]+$", part)) {
+      id <- suppressWarnings(as.integer(part))
+      if (!is.na(id) && id > 0) id else NA_integer_
+    } else if (grepl("/", part, fixed = TRUE)) {
+      atlasIdFromLink(part)
+    } else {
+      NA_integer_
+    }
+  }, 1L, USE.NAMES = FALSE)
+  links <- parts[grepl("^[A-Za-z]+://", parts)]
+  list(ids = unique(ids[!is.na(ids)]), invalid = parts[is.na(ids)], hosts = unique(tolower(urlOrigin(links))))
 }
 
 # The parts of a WebAPI cohort definition response that the app uses. Older WebAPI versions give the expression as an

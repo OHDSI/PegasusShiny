@@ -478,6 +478,17 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
     })
 
     observeEvent(input$fetchAtlas, {
+      parsed <- parseAtlasIds(input$atlasIds)
+      if (length(parsed$invalid) > 0) {
+        showNotification(
+          paste("No Atlas cohort ID found in:", paste(parsed$invalid, collapse = ", ")),
+          type = "warning", duration = 15
+        )
+      }
+      if (length(parsed$ids) == 0) {
+        if (length(parsed$invalid) == 0) showNotification("Enter one or more Atlas cohort IDs.", type = "warning")
+        return()
+      }
       if (!hasAtlasSetting()) {
         showNotification("No Atlas is configured.", type = "error")
         return()
@@ -492,13 +503,16 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
         return()
       }
       api <- resolved$url
-      parsed <- parseAtlasIds(input$atlasIds)
-      if (length(parsed$invalid) > 0) {
-        showNotification(paste("Not an Atlas cohort ID:", paste(parsed$invalid, collapse = ", ")), type = "warning")
-      }
-      if (length(parsed$ids) == 0) {
-        showNotification("Enter one or more Atlas cohort IDs.", type = "warning")
-        return()
+      # A link names the Atlas it came from; one that is not the Atlas the app reads from would look up the wrong
+      # cohort definition (or none) under the same id.
+      known <- tolower(urlOrigin(c(api, if (!is.null(atlasBaseUrl())) atlasRoot(atlasBaseUrl()))))
+      otherHosts <- setdiff(parsed$hosts, known)
+      if (length(otherHosts) > 0) {
+        showNotification(
+          sprintf("The link is to %s, but the app reads from the Atlas at %s. The ids are looked up there.",
+                  paste(otherHosts, collapse = ", "), urlOrigin(api)),
+          type = "warning", duration = 15
+        )
       }
       lookups <- withProgress(message = "Looking up in Atlas", value = 0, {
         lapply(seq_along(parsed$ids), function(i) {

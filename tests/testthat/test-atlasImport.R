@@ -7,6 +7,7 @@ test_that("webApiUrl prefers the configured address and otherwise derives it fro
   expect_equal(webApiUrl("https://host/atlas/", configured = ""), "https://host/WebAPI")
   expect_equal(webApiUrl("https://host/atlas/#/home", configured = ""), "https://host/WebAPI")
   expect_equal(webApiUrl("https://host", configured = ""), "https://host/WebAPI")
+  expect_equal(webApiUrl("https://host/atlas3/#/cohorts/1", configured = ""), "https://host/WebAPI")
   expect_null(webApiUrl(NULL, configured = ""))
 })
 
@@ -53,6 +54,31 @@ test_that("parseAtlasIds reads lists of ids and Atlas links", {
   expect_equal(parsed$ids, 12L)
   expect_equal(parsed$invalid, c("abc", "0"))
   expect_length(parseAtlasIds("  ")$ids, 0)
+})
+
+test_that("parseAtlasIds finds the id in the different shapes of Atlas and WebAPI links", {
+  links <- c(
+    "https://atlas.example/#/cohortdefinition/98149",
+    "https://atlas.example/atlas3/#/cohorts/98149",
+    "https://atlas.example/atlas3/#/cohorts/98149/definition",
+    "https://atlas.example:8443/atlas/#/cohortdefinition/98149/generation?x=1",
+    "https://atlas.example/WebAPI/cohortdefinition/98149",
+    "https://atlas.example/atlas/#/cohort-definitions/98149",
+    "https://atlas.example/atlas/%23/cohortdefinition/98149",
+    "<https://atlas.example/atlas/#/cohortdefinition/98149>.",
+    "https://atlas.example/atlas/#/cohortdefinition/98149\u200b",
+    "https://atlas.example/atlas/?cohortId=98149"
+  )
+  for (link in links) {
+    parsed <- parseAtlasIds(link)
+    expect_equal(parsed$ids, 98149L, info = link)
+    expect_length(parsed$invalid, 0)
+  }
+  expect_equal(parseAtlasIds(links[grepl(":8443", links)])$hosts, "https://atlas.example:8443")
+  expect_equal(parseAtlasIds("https://atlas.example/atlas/#/home")$invalid, "https://atlas.example/atlas/#/home")
+  mixed <- parseAtlasIds("12, https://atlas.example/#/cohortdefinition/34 abc")
+  expect_equal(mixed$ids, c(12L, 34L))
+  expect_equal(mixed$invalid, "abc")
 })
 
 test_that("parseAtlasCohortResponse takes the expression as a string or an object", {

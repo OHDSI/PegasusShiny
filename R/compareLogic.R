@@ -356,12 +356,12 @@ defaultMetricChoice <- function(evaluations) {
 # (isSummary) stand for the phenotype as a whole. Measures are fractions; the deltas are percentage points against
 # the baseline phenotype's summary row, and are NA on the baseline's own rows.
 comparisonMetrics <- function(evaluations, phenotypes, phenotypeIds, baselineId, database, evaluationType) {
-  measures <- c("ppv", "sensitivity", "specificity", "npv")
+  measures <- c("ppv", "sensitivity", "f1", "specificity", "npv")
   naRow <- function(id, name) {
     data.frame(
       phenotypeId = id, phenotypeName = name, cohortDefinitionId = NA_integer_, cohortDefinitionName = NA_character_,
       isSummary = TRUE, ppv = NA_real_,
-      sensitivity = NA_real_, specificity = NA_real_, npv = NA_real_, stringsAsFactors = FALSE
+      sensitivity = NA_real_, f1 = NA_real_, specificity = NA_real_, npv = NA_real_, stringsAsFactors = FALSE
     )
   }
   medianOrNa <- function(x) if (all(is.na(x))) NA_real_ else stats::median(x, na.rm = TRUE)
@@ -378,6 +378,7 @@ comparisonMetrics <- function(evaluations, phenotypes, phenotypeIds, baselineId,
     cohorts <- data.frame(
       phenotypeId = id, phenotypeName = name, cohortDefinitionId = as.integer(found$cohortDefinitionId),
       cohortDefinitionName = found$cohortDefinitionName, isSummary = nrow(found) == 1, ppv = found$ppv, sensitivity = found$sensitivity,
+      f1 = f1Score(found$ppv, found$sensitivity),
       specificity = specificity(found$trueNegatives, found$falsePositives),
       npv = negativePredictiveValue(found$trueNegatives, found$falseNegatives),
       stringsAsFactors = FALSE
@@ -517,6 +518,7 @@ comparisonReport <- function(comparison) {
     "Cohort definition" = ifelse(is.na(metrics$cohortDefinitionName), "No evaluation", metrics$cohortDefinitionName),
     "PPV (%)" = percentText(metrics$ppv), "PPV vs baseline" = deltaText(metrics$ppvDelta),
     "Sensitivity (%)" = percentText(metrics$sensitivity), "Sensitivity vs baseline" = deltaText(metrics$sensitivityDelta),
+    "F1 (%)" = percentText(metrics$f1), "F1 vs baseline" = deltaText(metrics$f1Delta),
     "Specificity (%)" = percentText(metrics$specificity), "NPV (%)" = percentText(metrics$npv),
     check.names = FALSE, stringsAsFactors = FALSE
   )

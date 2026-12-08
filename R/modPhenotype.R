@@ -29,8 +29,13 @@ atlasLink <- function(baseUrl, type, id) {
   link
 }
 
+# Empty when there is no estimate; the estimate alone when there is no interval.
 formatPercentWithInterval <- function(estimate, lower, upper) {
-  sprintf("%.1f (%.1f-%.1f)", 100 * estimate, 100 * lower, 100 * upper)
+  ifelse(
+    is.na(estimate), "",
+    ifelse(is.na(lower) | is.na(upper), sprintf("%.1f", 100 * estimate),
+           sprintf("%.1f (%.1f-%.1f)", 100 * estimate, 100 * lower, 100 * upper))
+  )
 }
 
 # Adds one column per database with the overall person count of each concept set. Databases without counts
@@ -70,8 +75,10 @@ summarizeCohorts <- function(cohorts, evaluations) {
       if (length(values) == 0 || all(is.na(values))) NA_real_ else max(values, na.rm = TRUE)
     }, 1)
   }
+  evaluations$f1 <- f1Score(evaluations$ppv, evaluations$sensitivity)
   cohorts$bestPpv <- best("ppv")
   cohorts$bestSensitivity <- best("sensitivity")
+  cohorts$bestF1 <- best("f1")
   cohorts
 }
 
@@ -93,6 +100,7 @@ evaluationTable <- function(evaluations, linkCohorts = TRUE) {
     "Sensitivity % (95% CI)" = formatPercentWithInterval(
       evaluations$sensitivity, evaluations$sensitivityLb, evaluations$sensitivityUb
     ),
+    "F1 %" = round(100 * f1Score(evaluations$ppv, evaluations$sensitivity), 1),
     "Specificity %" = round(100 * specificity(evaluations$trueNegatives, evaluations$falsePositives), 1),
     TP = evaluations$truePositives,
     FP = evaluations$falsePositives,
@@ -176,18 +184,38 @@ phenotypeDetailUi <- function(id) {
             ),
             bslib::input_switch(ns("showCi"), "Show 95% confidence intervals", value = TRUE)
           ),
+          # The plot and the table of the same filtered evaluations take turns in this column, so both stay next to
+          # the filters and neither has to be scrolled to.
           tags$div(
-            textOutput(ns("summary")),
-            scatterPlotOutput(ns("scatter"), height = "calc(80vh - 330px)"),
             tags$div(
-              class = "d-flex flex-wrap align-items-center column-gap-4",
-              radioButtons(ns("colorBy"), "Color by", choices = phenotypeColorByChoices, selected = "source", inline = TRUE),
-              scrollZoomSwitch(ns("scrollZoom"))
+              class = "d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2",
+              textOutput(ns("summary")),
+              shinyWidgets::radioGroupButtons(
+                ns("comparisonView"), NULL,
+                choiceNames = list(tagList(icon("chart-line"), " Plot"), tagList(icon("table"), " Table")),
+                choiceValues = c("plot", "table"),
+                selected = "plot", size = "sm", status = "outline-primary"
+              )
             ),
-            helpText("Click a point to open its cohort definition.")
+            bslib::navset_hidden(
+              id = ns("comparisonPanels"),
+              bslib::nav_panel_hidden(
+                "plot",
+                scatterPlotOutput(ns("scatter"), height = "calc(80vh - 330px)"),
+                tags$div(
+                  class = "d-flex flex-wrap align-items-center column-gap-4",
+                  radioButtons(ns("colorBy"), "Color by", choices = phenotypeColorByChoices, selected = "source", inline = TRUE),
+                  scrollZoomSwitch(ns("scrollZoom"))
+                ),
+                helpText("Click a point to open its cohort definition. Switch to Table for the same evaluations as rows.")
+              ),
+              bslib::nav_panel_hidden(
+                "table",
+                tags$div(style = "min-height: 300px;", DT::DTOutput(ns("evaluations")))
+              )
+            )
           )
-        ),
-        DT::DTOutput(ns("evaluations"))
+        )
       ),
       bslib::nav_panel("Cohort definitions", DT::DTOutput(ns("cohorts"))),
       bslib::nav_panel("Concept sets", DT::DTOutput(ns("conceptSets"))),
@@ -208,6 +236,8 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
 
     # Every newly opened phenotype starts on the cohort comparison, not on the previous phenotype's tab.
     observeEvent(phenotypeId(), bslib::nav_select("tabs", "Cohort comparison", session = session))
+
+    observeEvent(input$comparisonView, bslib::nav_select("comparisonPanels", input$comparisonView, session = session))
 
     phenotype <- reactive({
       req(phenotypeId())
@@ -271,12 +301,17 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
       )
     })
 
-    showTable <- function(data, emptyMessage, ...) {
+    # orderBy names the column to sort on (highest first) when the table opens.
+    showTable <- function(data, emptyMessage, ..., orderBy = NULL) {
+      options <- list(pageLength = 25, language = list(emptyTable = emptyMessage))
+      if (!is.null(orderBy)) {
+        options$order <- orderByColumn(data, orderBy)
+      }
       filterableTable(
         data,
         rownames = FALSE,
         selection = "none",
-        options = list(pageLength = 25, language = list(emptyTable = emptyMessage)),
+        options = options,
         ...
       )
     }
@@ -369,7 +404,8 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
       showTable(
         evaluationTable(filteredEvaluations()),
         "No evaluations match the current filters.",
-        escape = FALSE
+        escape = FALSE,
+        orderBy = "F1 %"
       )
     })
 
@@ -385,11 +421,13 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
           Evaluations = cohorts$evaluationCount,
           "Best PPV (%)" = toPercent(cohorts$bestPpv),
           "Best sensitivity (%)" = toPercent(cohorts$bestSensitivity),
+          "Best F1 (%)" = toPercent(cohorts$bestF1),
           Atlas = atlasLink(detail$atlasBaseUrl, "cohort", cohorts$atlasCohortDefinitionId),
           check.names = FALSE
         ),
         "No cohort definitions for this phenotype.",
-        escape = FALSE
+        escape = FALSE,
+        orderBy = "Best F1 (%)"
       )
     })
 

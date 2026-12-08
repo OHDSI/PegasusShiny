@@ -20,6 +20,8 @@ The app was split out of [OHDSI/Pegasus](https://github.com/OHDSI/Pegasus) with 
 
 The Run Pegasus (Beta) tab is where phenotypes are created, refined and run: it writes run requests for the backend to pick up. It needs the progress tables (see above), including `pegasus_run_request`. The databases it offers are the ones in `database_meta_data`.
 
+Its cohort definitions box takes Circe JSON, pasted or imported from Atlas by cohort ID (several at once, each shown for confirmation before it is added). Atlas is read through its WebAPI: set `PEGASUS_WEBAPI_URL` (and `PEGASUS_WEBAPI_TOKEN` for a secured WebAPI), or it is derived from `atlas_instance`. The backend does not take user cohort definitions yet, so they are not sent with a launch.
+
 ## Tests
 
 `testthat::test_dir("tests/testthat")` from the project root. The database tests build a DuckDB database from the files in `sql/`.

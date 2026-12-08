@@ -34,6 +34,31 @@ useDropdownFilters <- function(data, maxValues = dropdownFilterMaxValues) {
 
 # Every table in the app is built through this wrapper so that each column has its own filter: a dropdown
 # for text columns with few values, a text box for other text columns and a range slider for numbers.
+# Rows with nothing in them are left out.
 filterableTable <- function(data, ...) {
-  DT::datatable(useDropdownFilters(data), filter = "top", ...)
+  DT::datatable(useDropdownFilters(dropEmptyRows(data)), filter = "top", ...)
+}
+
+# Rows in which every cell is missing (NA, or an empty string once formatted) carry nothing and are dropped. They come
+# from subsetting with NA conditions, and from outer joins that found nothing.
+dropEmptyRows <- function(data) {
+  if (!is.data.frame(data) || nrow(data) == 0 || ncol(data) == 0) {
+    return(data)
+  }
+  empty <- Reduce(`&`, lapply(data, function(column) {
+    is.na(column) | (is.character(column) & !nzchar(trimws(ifelse(is.na(column), "", column))))
+  }))
+  data[!empty, , drop = FALSE]
+}
+
+# The F1 score: the harmonic mean of PPV (precision) and sensitivity (recall). NA when either is missing, 0 when both are 0.
+f1Score <- function(ppv, sensitivity) {
+  total <- ppv + sensitivity
+  ifelse(is.na(total), NA_real_, ifelse(total == 0, 0, 2 * ppv * sensitivity / total))
+}
+
+# A DataTables order option that sorts on the named column, highest first; NULL when the column is not in the table.
+orderByColumn <- function(data, column, direction = "desc") {
+  index <- match(column, names(data))
+  if (is.na(index)) NULL else list(list(index - 1L, direction))
 }

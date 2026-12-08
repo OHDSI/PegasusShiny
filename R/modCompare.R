@@ -307,6 +307,8 @@ compareServer <- function(id, connectionPool, databaseSchema, phenotypes, evalua
           "PPV vs baseline" = deltaText(metrics$ppvDelta),
           "Sensitivity (%)" = percentText(metrics$sensitivity),
           "Sensitivity vs baseline" = deltaText(metrics$sensitivityDelta),
+          "F1 (%)" = percentText(metrics$f1),
+          "F1 vs baseline" = deltaText(metrics$f1Delta),
           "Specificity (%)" = percentText(metrics$specificity),
           "NPV (%)" = percentText(metrics$npv),
           check.names = FALSE

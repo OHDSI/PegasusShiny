@@ -235,7 +235,7 @@ browseServer <- function(id, connectionPool, databaseSchema, phenotypes, refresh
 
     output$count <- renderText(sprintf("%d of %d phenotypes", nrow(filtered()), nrow(phenotypes())))
 
-    idColumn <- 10L # zero-based position of the hidden Id column below
+    idColumn <- 11L # zero-based position of the hidden Id column below
 
     output$table <- DT::renderDT({
       data <- filtered()
@@ -254,6 +254,7 @@ browseServer <- function(id, connectionPool, databaseSchema, phenotypes, refresh
           Databases = data$databaseCount,
           "Best PPV (%)" = toPercent(data$bestPpv),
           "Best sensitivity (%)" = toPercent(data$bestSensitivity),
+          "Best F1 (%)" = toPercent(data$bestF1),
           Creator = htmltools::htmlEscape(data$creator),
           Created = formatTimestamp(data$timeCreated),
           Shortlist = shortlistButton(session$ns("toggleShortlist"), data$phenotypeId, data$phenotypeId %in% shortlist()),
@@ -284,8 +285,8 @@ browseServer <- function(id, connectionPool, databaseSchema, phenotypes, refresh
           columnDefs = list(
             list(visible = FALSE, targets = idColumn),
             list(targets = 1, render = statusBadgeRender()),
-            # Concept sets, cohorts, databases, PPV and sensitivity: narrow columns with vertical labels.
-            list(className = "narrow-col", targets = 2:6)
+            # Concept sets, cohorts, databases, PPV, sensitivity and F1: narrow columns with vertical labels.
+            list(className = "narrow-col", targets = 2:7)
           )
         )
       )

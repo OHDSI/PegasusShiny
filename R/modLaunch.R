@@ -17,8 +17,9 @@
 # Run Pegasus (Beta): requests a run of the backend pipeline with explicit parameters, and is where phenotypes are
 # created, refined and evaluated. The app writes a row to pegasus_run_request (see sql/CreateProgressTables.sql) and the
 # backend's queue poller turns it into a run, which then shows up in the progress button on the Browse tab. Only
-# parameters the backend accepts are sent; the cohort definition box is a preview of what is coming. The language
-# models and core count are not set here: the backend's defaults apply and only an admin changes them.
+# parameters the backend accepts are sent; the cohort definitions box (pasted Circe JSON or Atlas imports, see
+# atlasImport.R) is a preview of what is coming. The language models and core count are not set here: the backend's
+# defaults apply and only an admin changes them.
 
 # The steps of the backend pipeline, in order. Keep in step with Pegasus::createCohortDefinitionsAndEvaluateSteps; the
 # summary panel lists them so users can see what a launch will do.
@@ -37,9 +38,9 @@ launchPipelineSteps <- c(
 # The name of the tab, which other tabs use to send the user back to it.
 launchTabName <- "Run Pegasus (Beta)"
 
-# The step a user-supplied cohort definition would add. The backend does not run it yet, so the summary shows it
+# The step user-supplied cohort definitions would add. The backend does not run it yet, so the summary shows it
 # greyed out; it goes before the evaluation because the definition has to exist to be evaluated.
-launchUserDefinitionStep <- "Your cohort definition"
+launchUserDefinitionStep <- "Your cohort definitions"
 
 # The cohort creation approaches a user can switch off. If neither is chosen the run only evaluates (the concept sets are
 # still created and counted).
@@ -263,20 +264,54 @@ launchUi <- function(id) {
         ),
         bslib::card(
           fill = FALSE,
-          bslib::card_header("5. Cohort definition (optional)"),
+          bslib::card_header("5. Cohort definitions (optional)"),
           tags$div(
             class = "alert alert-warning py-2",
             icon("triangle-exclamation"), " ",
             tags$strong("Not supported yet. "),
             "The backend does not run user-supplied cohort definitions yet, so nothing entered here is sent with the launch."
           ),
-          textInput(ns("cohortName"), "Cohort name", width = "100%"),
-          textAreaInput(
-            ns("circeJson"), "Circe JSON", rows = 12, width = "100%",
-            placeholder = "Paste the cohort definition exported from Atlas (Export > JSON)."
+          helpText("Add one or more cohort definitions, by pasting Circe JSON or by importing them from Atlas."),
+          bslib::navset_underline(
+            id = ns("definitionSource"),
+            bslib::nav_panel(
+              "Import from Atlas", value = "atlas",
+              tags$div(
+                class = "pt-3",
+                tags$div(
+                  class = "d-flex gap-2 align-items-end",
+                  tags$div(
+                    class = "flex-grow-1",
+                    textInput(
+                      ns("atlasIds"), "Atlas cohort ID(s)", width = "100%",
+                      placeholder = "e.g. 1234, or several: 1234, 5678 (a cohort definition's Atlas link works too)"
+                    )
+                  ),
+                  tags$div(
+                    class = "mb-3",
+                    actionButton(ns("fetchAtlas"), "Look up", icon = icon("magnifying-glass"), class = "btn-outline-primary")
+                  )
+                ),
+                uiOutput(ns("atlasSource")),
+                uiOutput(ns("atlasPreview"))
+              )
+            ),
+            bslib::nav_panel(
+              "Paste JSON", value = "paste",
+              tags$div(
+                class = "pt-3",
+                textInput(ns("cohortName"), "Cohort name", width = "100%"),
+                textAreaInput(
+                  ns("circeJson"), "Circe JSON", rows = 10, width = "100%",
+                  placeholder = "Paste the cohort definition exported from Atlas (Export > JSON)."
+                ),
+                uiOutput(ns("jsonStatus")),
+                actionButton(ns("addPasted"), "Add cohort definition", icon = icon("plus"), class = "btn-outline-primary")
+              )
+            )
           ),
-          uiOutput(ns("jsonStatus")),
-          numericInput(ns("atlasId"), "Atlas cohort ID (optional)", value = NA, min = 1, step = 1, width = "50%")
+          tags$hr(),
+          uiOutput(ns("definitionList"))
         )
       ),
       bslib::card(
@@ -370,14 +405,206 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
 
     observeEvent(input$clearSaved, savedPhenotypeId(NA_integer_))
 
-    # A cohort definition can be entered (and is checked) but is not sent yet: the backend does not take one.
-    hasCohortDefinition <- reactive(nzchar(trimws(if (is.null(input$circeJson)) "" else input$circeJson)))
+    # Cohort definitions can be entered (pasted or imported from Atlas, and checked) but are not sent yet: the backend
+    # does not take them.
+    userDefinitions <- reactiveVal(emptyUserCohortDefinitions())
+    hasCohortDefinition <- reactive(nrow(userDefinitions()) > 0)
+
+    addDefinition <- function(name, json, source, atlasId = NA_integer_) {
+      updated <- tryCatch(
+        addUserCohortDefinition(userDefinitions(), name, json, source, atlasId),
+        error = function(e) {
+          showNotification(conditionMessage(e), type = "error")
+          NULL
+        }
+      )
+      if (is.null(updated)) {
+        return(FALSE)
+      }
+      if (isTRUE(attr(updated, "duplicate"))) {
+        showNotification(sprintf("'%s' is already in the list.", name), type = "warning")
+        return(FALSE)
+      }
+      userDefinitions(updated)
+      TRUE
+    }
+
     output$jsonStatus <- renderUI({
-      if (!hasCohortDefinition()) {
+      if (!nzchar(trimws(if (is.null(input$circeJson)) "" else input$circeJson))) {
         return(NULL)
       }
       result <- validateCirceJson(input$circeJson)
       tags$p(class = if (result$ok) "text-success small" else "text-danger small", result$message)
+    })
+
+    observeEvent(input$addPasted, {
+      if (addDefinition(input$cohortName, input$circeJson, "Pasted")) {
+        updateTextInput(session, "cohortName", value = "")
+        updateTextAreaInput(session, "circeJson", value = "")
+      }
+    })
+
+    # Atlas: the ids are looked up first and shown, and only added once the user confirms them.
+    atlasBaseUrl <- reactive({
+      tryCatch(
+        withConnection(connectionPool, function(connection) getAtlasBaseUrl(connection, databaseSchema)),
+        error = function(e) NULL
+      )
+    })
+    atlasApi <- reactive(webApiUrl(atlasBaseUrl()))
+    atlasLookups <- reactiveVal(list())
+
+    output$atlasSource <- renderUI({
+      api <- atlasApi()
+      if (is.null(api)) {
+        tags$div(
+          class = "alert alert-info py-2 small",
+          "No Atlas is configured (set PEGASUS_WEBAPI_URL, or fill atlas_instance), so cohort definitions can only be pasted."
+        )
+      } else {
+        tags$p(class = "small text-muted", "Reading from ", tags$code(api))
+      }
+    })
+
+    observeEvent(input$fetchAtlas, {
+      api <- atlasApi()
+      if (is.null(api)) {
+        showNotification("No Atlas is configured.", type = "error")
+        return()
+      }
+      parsed <- parseAtlasIds(input$atlasIds)
+      if (length(parsed$invalid) > 0) {
+        showNotification(paste("Not an Atlas cohort ID:", paste(parsed$invalid, collapse = ", ")), type = "warning")
+      }
+      if (length(parsed$ids) == 0) {
+        showNotification("Enter one or more Atlas cohort IDs.", type = "warning")
+        return()
+      }
+      lookups <- withProgress(message = "Looking up in Atlas", value = 0, {
+        lapply(seq_along(parsed$ids), function(i) {
+          id <- parsed$ids[i]
+          result <- tryCatch(
+            fetchAtlasCohortDefinition(api, id),
+            error = function(e) list(atlasId = id, error = conditionMessage(e))
+          )
+          incProgress(1 / length(parsed$ids))
+          result
+        })
+      })
+      atlasLookups(lookups)
+    })
+
+    output$atlasPreview <- renderUI({
+      lookups <- atlasLookups()
+      if (length(lookups) == 0) {
+        return(NULL)
+      }
+      found <- Filter(function(x) is.null(x$error), lookups)
+      cards <- lapply(seq_along(lookups), function(i) {
+        item <- lookups[[i]]
+        if (!is.null(item$error)) {
+          return(tags$div(class = "alert alert-danger py-2 small mb-2", tags$strong(sprintf("Atlas %d: ", item$atlasId)), item$error))
+        }
+        overview <- circeOverview(item$json)
+        validation <- validateCirceJson(item$json)
+        listed <- function(label, values) {
+          tags$div(
+            class = "small", tags$span(class = "text-muted", sprintf("%s (%d): ", label, length(values))),
+            if (length(values) == 0) tags$em("none") else paste(values, collapse = "; ")
+          )
+        }
+        tags$div(
+          class = "border rounded p-2 mb-2",
+          tags$div(
+            class = "d-flex justify-content-between align-items-start gap-2",
+            tags$div(
+              tags$strong(item$name), " ",
+              tags$span(class = "badge text-bg-light border", sprintf("Atlas %d", item$atlasId)), " ",
+              if (!is.null(atlasBaseUrl())) HTML(atlasLink(atlasBaseUrl(), "cohort", item$atlasId)),
+              if (!validation$ok) tags$div(class = "small text-danger", validation$message)
+            ),
+            if (validation$ok) {
+              tags$button(
+                type = "button", class = "btn btn-sm btn-success text-nowrap",
+                onclick = sprintf("Shiny.setInputValue('%s', %d, {priority: 'event'})", session$ns("confirmAtlas"), i),
+                icon("check"), " Add"
+              )
+            }
+          ),
+          if (nzchar(item$description)) tags$p(class = "small text-muted mb-1", style = "white-space: pre-wrap;", item$description),
+          listed("Concept sets", overview$conceptSets),
+          listed("Inclusion rules", overview$inclusionRules),
+          tags$details(class = "small mt-1", tags$summary("Circe JSON"),
+                       tags$pre(style = "max-height: 16em; overflow: auto;", prettyJson(item$json)))
+        )
+      })
+      tagList(
+        tags$p(class = "small mb-2", "Check that these are the cohort definitions you mean, then add them."),
+        cards,
+        if (length(found) > 1) {
+          actionButton(session$ns("confirmAllAtlas"), sprintf("Add all %d", length(found)), icon = icon("check-double"),
+                       class = "btn-sm btn-success")
+        }
+      )
+    })
+
+    confirmAtlas <- function(indexes) {
+      lookups <- atlasLookups()
+      for (i in indexes) {
+        item <- lookups[[i]]
+        if (is.null(item$error)) {
+          addDefinition(item$name, item$json, "Atlas", item$atlasId)
+        }
+      }
+      remaining <- lookups[-indexes]
+      atlasLookups(remaining)
+      if (length(remaining) == 0) {
+        updateTextInput(session, "atlasIds", value = "")
+      }
+    }
+    observeEvent(input$confirmAtlas, {
+      i <- as.integer(input$confirmAtlas)
+      if (length(i) == 1 && !is.na(i) && i >= 1 && i <= length(atlasLookups())) confirmAtlas(i)
+    })
+    observeEvent(input$confirmAllAtlas, {
+      lookups <- atlasLookups()
+      confirmAtlas(which(vapply(lookups, function(x) is.null(x$error), TRUE)))
+    })
+
+    output$definitionList <- renderUI({
+      definitions <- userDefinitions()
+      if (nrow(definitions) == 0) {
+        return(tags$p(class = "small text-muted mb-0", "No cohort definitions added."))
+      }
+      tagList(
+        tags$h6(sprintf("Added cohort definitions (%d)", nrow(definitions))),
+        tags$ul(
+          class = "list-group",
+          lapply(seq_len(nrow(definitions)), function(i) {
+            row <- definitions[i, ]
+            tags$li(
+              class = "list-group-item d-flex justify-content-between align-items-center py-1",
+              tags$span(
+                row$name, " ",
+                tags$span(
+                  class = "badge text-bg-light border fw-normal",
+                  if (is.na(row$atlasId)) "Pasted" else sprintf("Atlas %d", row$atlasId)
+                )
+              ),
+              tags$button(
+                type = "button", class = "btn btn-sm btn-link text-danger", title = "Remove",
+                onclick = sprintf("Shiny.setInputValue('%s', '%s', {priority: 'event'})", session$ns("removeDefinition"), row$key),
+                icon("xmark")
+              )
+            )
+          })
+        )
+      )
+    })
+
+    observeEvent(input$removeDefinition, {
+      definitions <- userDefinitions()
+      userDefinitions(definitions[definitions$key != input$removeDefinition, , drop = FALSE])
     })
 
     output$savedSummary <- renderUI({
@@ -552,9 +779,13 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
           )
         ),
         if (hasCohortDefinition()) {
+          count <- nrow(userDefinitions())
           tags$div(
             class = "alert alert-warning py-2 small",
-            "A cohort definition is entered, but it will not be sent: the backend does not support one yet."
+            sprintf(
+              "%d cohort definition%s added, but not sent: the backend does not support them yet.",
+              count, if (count == 1) " is" else "s are"
+            )
           )
         },
         tags$h6("Pipeline steps"),

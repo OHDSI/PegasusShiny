@@ -277,12 +277,16 @@ cohortServer <- function(id, connectionPool, databaseSchema, cohortDefinitionId,
     output$evaluations <- DT::renderDT({
       detail <- details()
       req(detail)
+      table <- evaluationTable(detail$evaluations, linkCohorts = FALSE)
       filterableTable(
-        evaluationTable(detail$evaluations, linkCohorts = FALSE),
+        table,
         rownames = FALSE,
         selection = "none",
         escape = FALSE,
-        options = list(pageLength = 25, language = list(emptyTable = "This cohort definition has not been evaluated."))
+        options = list(
+          pageLength = 25, order = orderByColumn(table, "F1 %"),
+          language = list(emptyTable = "This cohort definition has not been evaluated.")
+        )
       )
     })
   })

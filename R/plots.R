@@ -67,9 +67,10 @@ seriesGroups <- function(data, colorBy, databaseOrder, sourceLevels, evaluationT
 # Names come from the database and the tooltip accepts a small HTML subset, so they are escaped.
 hoverText <- function(data) {
   sprintf(
-    "<b>PPV %.1f%% | Sensitivity %.1f%%</b><br>%s<br>%s<br>%s | %s<br>%s subjects",
+    "<b>PPV %.1f%% | Sensitivity %.1f%% | F1 %.1f%%</b><br>%s<br>%s<br>%s | %s<br>%s subjects",
     100 * data$ppv,
     100 * data$sensitivity,
+    100 * f1Score(data$ppv, data$sensitivity),
     htmltools::htmlEscape(data$phenotypeName),
     htmltools::htmlEscape(data$cohortDefinitionName),
     htmltools::htmlEscape(data$databaseLabel),

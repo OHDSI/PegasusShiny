@@ -151,6 +151,7 @@ emptyPhenotypeSummary <- function() {
     databaseCount = integer(0),
     bestPpv = numeric(0),
     bestSensitivity = numeric(0),
+    bestF1 = numeric(0),
     status = character(0)
   )
 }
@@ -215,7 +216,8 @@ getPhenotypeSummary <- function(connection, databaseSchema) {
     COALESCE(e.evaluation_count, 0) AS evaluation_count,
     COALESCE(e.database_count, 0) AS database_count,
     e.best_ppv,
-    e.best_sensitivity
+    e.best_sensitivity,
+    e.best_f1
   FROM @database_schema.phenotype p
   LEFT JOIN (
     SELECT phenotype_id, COUNT(DISTINCT concept_set_id) AS concept_set_count
@@ -232,7 +234,8 @@ getPhenotypeSummary <- function(connection, databaseSchema) {
       COUNT(*) AS evaluation_count,
       COUNT(DISTINCT ev.database_id) AS database_count,
       MAX(ev.ppv) AS best_ppv,
-      MAX(ev.sensitivity) AS best_sensitivity
+      MAX(ev.sensitivity) AS best_sensitivity,
+      MAX(CASE WHEN ev.ppv + ev.sensitivity > 0 THEN 2.0 * ev.ppv * ev.sensitivity / (ev.ppv + ev.sensitivity) END) AS best_f1
     FROM @database_schema.cohort_definition cd
     INNER JOIN @database_schema.cohort_definition_evaluation ev
       ON ev.cohort_definition_id = cd.cohort_definition_id

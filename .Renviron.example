@@ -32,3 +32,8 @@ PEGASUS_LLM_API_VERSION=2024-12-01-preview
 
 # User name when not running on RConnect
 PEGASUS_DEFAULT_USER=developer
+
+# Atlas WebAPI (optional), for importing cohort definitions by Atlas ID on the Run Pegasus tab. Without it the address is
+# derived from atlas_instance (https://host/atlas -> https://host/WebAPI). The token is only needed for a secured WebAPI.
+# PEGASUS_WEBAPI_URL=https://host/WebAPI
+# PEGASUS_WEBAPI_TOKEN=<bearer token>

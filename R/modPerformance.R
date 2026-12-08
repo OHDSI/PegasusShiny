@@ -17,10 +17,13 @@
 # cohortDefinitionIds is optional and likewise empty for no restriction.
 filterEvaluations <- function(data, evalTypes, sources, databases, phenotypeIds, minPpv, minSensitivity,
                               cohortDefinitionIds = NULL) {
+  # A missing measure passes a threshold of 0 and fails any other. Without the NA handling an NA condition would
+  # subset to a row of NAs.
+  atLeast <- function(value, threshold) if (threshold <= 0) rep(TRUE, length(value)) else !is.na(value) & value >= threshold
   keep <- data$evaluationType %in% evalTypes &
     data$cdSourceType %in% sources &
-    data$ppv >= minPpv / 100 &
-    data$sensitivity >= minSensitivity / 100
+    atLeast(data$ppv, minPpv / 100) &
+    atLeast(data$sensitivity, minSensitivity / 100)
   if (length(databases) > 0) {
     keep <- keep & data$databaseLabel %in% databases
   }
@@ -246,12 +249,13 @@ performanceServer <- function(id, evaluations, shortlist, onOpenPhenotype, onCom
           Subjects = data$cohortSubjects,
           "PPV (%)" = toPercent(data$ppv),
           "Sensitivity (%)" = toPercent(data$sensitivity),
+          "F1 (%)" = toPercent(f1Score(data$ppv, data$sensitivity)),
           check.names = FALSE
         ),
         escape = FALSE,
         rownames = FALSE,
         selection = "none",
-        options = list(pageLength = 25, scrollX = TRUE)
+        options = list(pageLength = 25, scrollX = TRUE, order = list(list(8L, "desc")))
       )
     })
   })

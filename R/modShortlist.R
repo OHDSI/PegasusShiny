@@ -76,7 +76,7 @@ shortlistPhenotypeTable <- function(phenotypes, ids) {
   data$timeCreated <- formatTimestamp(data$timeCreated)
   data <- data[, c("phenotypeId", "phenotypeName", "clinicalDefinition", "status", "creator", "timeCreated",
                    "conceptSetCount", "cohortCount", "evaluationCount", "databaseCount", "bestPpv",
-                   "bestSensitivity")]
+                   "bestSensitivity", "bestF1")]
   names(data) <- SqlRender::camelCaseToSnakeCase(names(data))
   csvSafe(data)
 }
@@ -184,6 +184,7 @@ shortlistServer <- function(id, connectionPool, databaseSchema, phenotypes, eval
           Databases = data$databaseCount,
           "Best PPV (%)" = toPercent(data$bestPpv),
           "Best sensitivity (%)" = toPercent(data$bestSensitivity),
+          "Best F1 (%)" = toPercent(data$bestF1),
           Creator = htmltools::htmlEscape(data$creator),
           check.names = FALSE
         ),

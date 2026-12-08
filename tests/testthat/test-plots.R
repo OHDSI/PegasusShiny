@@ -176,3 +176,29 @@ test_that("plots are limited to the percentage range and only zoom with the whee
   expect_equal(unlist(hooks[[1]]$data$axes), c("x", "y"))
   expect_equal(unlist(buildComparison(data)$jsHooks$render[[1]]$data$axes), "y")
 })
+
+test_that("filterEvaluations never makes rows of NAs from missing measures", {
+  data <- emptyEvaluations()[rep(NA_integer_, 2), ]
+  data$phenotypeId <- c(1L, 2L)
+  data$evaluationType <- "T"
+  data$cdSourceType <- "User"
+  data$ppv <- c(0.8, NA)
+  data$sensitivity <- c(0.5, 0.6)
+  all <- filterEvaluations(data, "T", "User", character(0), integer(0), 0, 0)
+  expect_equal(all$phenotypeId, c(1L, 2L))
+  narrowed <- filterEvaluations(data, "T", "User", character(0), integer(0), 50, 0)
+  expect_equal(narrowed$phenotypeId, 1L)
+  expect_false(anyNA(narrowed$phenotypeId))
+})
+
+test_that("f1Score is the harmonic mean of PPV and sensitivity", {
+  expect_equal(f1Score(0.8, 0.5), 2 * 0.8 * 0.5 / 1.3)
+  expect_equal(f1Score(0, 0), 0)
+  expect_true(is.na(f1Score(NA, 0.5)))
+})
+
+test_that("dropEmptyRows removes rows with nothing in them", {
+  data <- data.frame(a = c("x", NA, ""), b = c(NA, NA, NA), c = c(1, NA, NA), stringsAsFactors = FALSE)
+  expect_equal(nrow(dropEmptyRows(data)), 1)
+  expect_equal(nrow(dropEmptyRows(data[0, ])), 0)
+})

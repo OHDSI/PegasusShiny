@@ -167,17 +167,27 @@ axisStyle <- function(title) {
   )
 }
 
-# Each point carries its phenotype and cohort definition as "phenotypeId:cohortDefinitionId".
-pointKey <- function(phenotypeId, cohortDefinitionId) {
-  paste0(phenotypeId, ":", cohortDefinitionId)
+# Identifies one evaluation of a cohort definition: its database and evaluation type.
+evaluationKey <- function(databaseId, evaluationType) {
+  paste0(databaseId, "|", evaluationType)
 }
 
-# The ids behind plotly customdata made by pointKey, as integer vectors (NA where missing).
+# Each point carries its phenotype and cohort definition as "phenotypeId:cohortDefinitionId", followed by
+# ":evaluationKey" when the evaluation is given. The evaluation key comes last because an evaluation type may hold ":".
+pointKey <- function(phenotypeId, cohortDefinitionId, evaluation = NULL) {
+  key <- paste0(phenotypeId, ":", cohortDefinitionId)
+  if (is.null(evaluation)) key else paste0(key, ":", evaluation)
+}
+
+# The ids behind plotly customdata made by pointKey, as integer vectors (NA where missing), and the evaluation keys
+# (NA where the key has none).
 parsePointKey <- function(keys) {
   keys <- as.character(keys)
+  rest <- ifelse(grepl(":", keys, fixed = TRUE), sub("^[^:]*:", "", keys), "")
   list(
     phenotypeId = suppressWarnings(as.integer(sub(":.*$", "", keys))),
-    cohortDefinitionId = suppressWarnings(as.integer(sub("^[^:]*:?", "", keys)))
+    cohortDefinitionId = suppressWarnings(as.integer(sub(":.*$", "", rest))),
+    evaluation = ifelse(grepl(":", rest, fixed = TRUE), sub("^[^:]*:", "", rest), NA_character_)
   )
 }
 
@@ -223,7 +233,10 @@ buildScatter <- function(data,
       type = "scattergl",
       mode = "markers",
       name = label,
-      customdata = pointKey(rows$phenotypeId, rows$cohortDefinitionId),
+      customdata = pointKey(
+        rows$phenotypeId, rows$cohortDefinitionId,
+        if (all(c("databaseId", "evaluationType") %in% names(rows))) evaluationKey(rows$databaseId, rows$evaluationType)
+      ),
       text = rows$hover,
       hoverinfo = "text",
       marker = list(color = color, symbol = symbol, size = 9, opacity = 0.85, line = list(color = surfaceColor, width = 2))

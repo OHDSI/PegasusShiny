@@ -17,21 +17,140 @@
 # Importing cohort definitions from Atlas, and the list of cohort definitions a user has entered on the Run Pegasus tab
 # (pasted or imported). Atlas definitions are read from its WebAPI: GET {webApi}/cohortdefinition/{id}.
 
-# The WebAPI address. PEGASUS_WEBAPI_URL wins; without it the address is worked out from the Atlas web UI address in
-# atlas_instance, on the usual layout where https://host/atlas is served by https://host/WebAPI. NULL when neither is known.
+# The WebAPI address. PEGASUS_WEBAPI_URL wins; without it the address is guessed from the Atlas web UI address in
+# atlas_instance, on the usual layout where https://host/atlas is served by https://host/WebAPI. NULL when neither is
+# known. resolveWebApi below does better when Atlas can be reached: it reads the address from Atlas's own configuration.
 webApiUrl <- function(atlasBaseUrl = NULL, configured = Sys.getenv("PEGASUS_WEBAPI_URL")) {
-  if (!is.null(configured) && length(configured) == 1 && !is.na(configured) && nzchar(trimws(configured))) {
-    return(sub("/+$", "", trimws(configured)))
-  }
-  if (is.null(atlasBaseUrl) || is.na(atlasBaseUrl) || !nzchar(atlasBaseUrl)) {
+  candidates <- webApiCandidates(atlasBaseUrl, configured)
+  if (length(candidates) == 0) NULL else candidates[1]
+}
+
+isBlank <- function(x) is.null(x) || length(x) == 0 || is.na(x[1]) || !nzchar(trimws(x[1]))
+
+# The Atlas web UI address without its page (#/...) and trailing slashes.
+atlasRoot <- function(atlasBaseUrl) {
+  sub("/+$", "", sub("#.*$", "", trimws(atlasBaseUrl)))
+}
+
+urlOrigin <- function(url) {
+  sub("^([A-Za-z]+://[^/?#]+).*$", "\\1", url)
+}
+
+# The WebAPI address that Atlas's js/config-local.js names, worked out the way Atlas does in the browser: quoted text
+# is taken as it is, and the usual browser values (baseUrl, window.location.origin, ...) stand for the Atlas address.
+# NULL when the file names none, or builds it from something that cannot be worked out here.
+parseAtlasConfigApiUrl <- function(configJs, atlasBaseUrl) {
+  if (isBlank(configJs)) {
     return(NULL)
   }
-  base <- sub("/+$", "", sub("/#.*$", "", trimws(atlasBaseUrl)))
-  if (grepl("/atlas$", base, ignore.case = TRUE)) {
-    sub("/atlas$", "/WebAPI", base, ignore.case = TRUE)
-  } else {
-    paste0(base, "/WebAPI")
+  lines <- strsplit(configJs, "\n")[[1]]
+  text <- paste(sub("^\\s*//.*$", "", lines), collapse = "\n")
+  origin <- urlOrigin(atlasRoot(atlasBaseUrl))
+  expressions <- c(
+    regmatches(text, regexpr("api\\s*=\\s*\\{[^}]*?\\burl\\s*:\\s*[^,}\\n]+", text, perl = TRUE)),
+    regmatches(text, regexpr("webAPIRoot\\s*=\\s*[^;\\n]+", text, perl = TRUE))
+  )
+  for (expression in expressions) {
+    value <- sub("(?s)^.*?(\\burl\\s*:|webAPIRoot\\s*=)\\s*", "", expression, perl = TRUE)
+    parts <- trimws(strsplit(value, "+", fixed = TRUE)[[1]])
+    known <- c(
+      "baseUrl" = origin, "window.location.origin" = origin,
+      "getUrl.protocol" = sub("//.*$", "", origin), "window.location.protocol" = sub("//.*$", "", origin),
+      "getUrl.host" = sub("^.*//", "", origin), "window.location.host" = sub("^.*//", "", origin)
+    )
+    pieces <- vapply(parts, function(part) {
+      if (grepl("^(['\"`]).*\\1$", part)) substr(part, 2, nchar(part) - 1) else if (part %in% names(known)) known[[part]] else NA_character_
+    }, "", USE.NAMES = FALSE)
+    if (length(pieces) > 0 && !anyNA(pieces)) {
+      url <- paste(pieces, collapse = "")
+      if (grepl("^/", url)) {
+        url <- paste0(origin, url)
+      }
+      if (grepl("^https?://", url)) {
+        return(sub("/+$", "", url))
+      }
+    }
   }
+  NULL
+}
+
+# The addresses to try, most likely first, without repeats: the configured one, then the guesses from the Atlas address.
+webApiCandidates <- function(atlasBaseUrl = NULL, configured = Sys.getenv("PEGASUS_WEBAPI_URL"), discovered = NULL) {
+  candidates <- character(0)
+  if (!isBlank(configured)) {
+    candidates <- sub("/+$", "", trimws(configured))
+  }
+  if (!is.null(discovered)) {
+    candidates <- c(candidates, discovered)
+  }
+  if (!isBlank(atlasBaseUrl)) {
+    root <- atlasRoot(atlasBaseUrl)
+    sibling <- if (grepl("/atlas$", root, ignore.case = TRUE)) sub("/atlas$", "/WebAPI", root, ignore.case = TRUE)
+    candidates <- c(candidates, sibling, paste0(urlOrigin(root), "/WebAPI"), paste0(root, "/WebAPI"))
+  }
+  unique(candidates)
+}
+
+webApiRequest <- function(url, token = Sys.getenv("PEGASUS_WEBAPI_TOKEN"), timeoutSeconds = 30) {
+  request <- httr2::request(url)
+  request <- httr2::req_headers(request, Accept = "application/json")
+  request <- httr2::req_timeout(request, timeoutSeconds)
+  request <- httr2::req_error(request, is_error = function(response) FALSE)
+  if (!isBlank(token)) {
+    request <- httr2::req_auth_bearer_token(request, token)
+  }
+  request
+}
+
+# The WebAPI version at an address, or NULL when there is no WebAPI there. {webApi}/info needs no sign-in.
+probeWebApi <- function(baseUrl, timeoutSeconds = 10) {
+  tryCatch({
+    response <- httr2::req_perform(webApiRequest(paste0(baseUrl, "/info"), timeoutSeconds = timeoutSeconds))
+    if (httr2::resp_status(response) != 200) return(NULL)
+    body <- httr2::resp_body_json(response, simplifyVector = TRUE)
+    if (is.null(body$version)) NULL else as.character(body$version)
+  }, error = function(e) NULL)
+}
+
+fetchText <- function(url, timeoutSeconds = 10) {
+  tryCatch({
+    response <- httr2::req_perform(httr2::req_error(httr2::req_timeout(httr2::request(url), timeoutSeconds),
+                                                    is_error = function(response) FALSE))
+    if (httr2::resp_status(response) == 200) httr2::resp_body_string(response) else NULL
+  }, error = function(e) NULL)
+}
+
+# Finds the WebAPI: the configured address, the one Atlas's configuration names, then the usual layouts, each checked
+# by asking for its version. Returns list(url, version, tried); url is NULL when no WebAPI was found, and tried lists
+# the addresses that were checked. probe and readText are there for the tests.
+resolveWebApi <- function(atlasBaseUrl = NULL, configured = Sys.getenv("PEGASUS_WEBAPI_URL"),
+                          probe = probeWebApi, readText = fetchText) {
+  discovered <- if (!isBlank(atlasBaseUrl)) {
+    parseAtlasConfigApiUrl(readText(paste0(atlasRoot(atlasBaseUrl), "/js/config-local.js")), atlasBaseUrl)
+  }
+  candidates <- webApiCandidates(atlasBaseUrl, configured, discovered)
+  for (candidate in candidates) {
+    version <- probe(candidate)
+    if (!is.null(version)) {
+      return(list(url = candidate, version = version, tried = candidates))
+    }
+  }
+  list(url = NULL, version = NULL, tried = candidates)
+}
+
+# Resolved addresses are kept for the life of the app process, so the lookup is done once and not by every session.
+webApiCache <- new.env(parent = emptyenv())
+
+cachedResolveWebApi <- function(atlasBaseUrl, configured = Sys.getenv("PEGASUS_WEBAPI_URL"), refresh = FALSE) {
+  key <- paste(if (isBlank(atlasBaseUrl)) "" else atlasBaseUrl, configured, sep = "\r")
+  if (!refresh && exists(key, envir = webApiCache, inherits = FALSE)) {
+    return(get(key, envir = webApiCache))
+  }
+  result <- resolveWebApi(atlasBaseUrl, configured)
+  if (!is.null(result$url)) {
+    assign(key, result, envir = webApiCache)
+  }
+  result
 }
 
 # Atlas cohort ids typed as "123", "123, 456" or "123 456"; also takes the URL of an Atlas cohort definition page.
@@ -69,31 +188,42 @@ parseAtlasCohortResponse <- function(body, id = NA_integer_) {
 }
 
 # Reads one cohort definition from the WebAPI. A token (PEGASUS_WEBAPI_TOKEN) is sent as a bearer token for a secured
-# WebAPI. Errors say what went wrong in words a user can act on.
+# WebAPI. Errors say what went wrong, with the address asked, in words a user can act on.
 fetchAtlasCohortDefinition <- function(baseUrl, atlasId, token = Sys.getenv("PEGASUS_WEBAPI_TOKEN"), timeoutSeconds = 30) {
-  request <- httr2::request(sprintf("%s/cohortdefinition/%d", baseUrl, as.integer(atlasId)))
-  request <- httr2::req_timeout(request, timeoutSeconds)
-  request <- httr2::req_error(request, is_error = function(response) FALSE)
-  if (!is.null(token) && nzchar(token)) {
-    request <- httr2::req_auth_bearer_token(request, token)
-  }
+  url <- sprintf("%s/cohortdefinition/%d", baseUrl, as.integer(atlasId))
   response <- tryCatch(
-    httr2::req_perform(request),
-    error = function(e) stop("Atlas could not be reached (", conditionMessage(e), ").", call. = FALSE)
+    httr2::req_perform(webApiRequest(url, token, timeoutSeconds)),
+    error = function(e) stop("Atlas could not be reached at ", url, " (", conditionMessage(e), ").", call. = FALSE)
   )
   status <- httr2::resp_status(response)
-  if (status == 404 || status == 204) {
+  # WebAPI explains a missing definition in a JSON message; anything else at a 404 means the address is not a WebAPI.
+  webApiMessage <- tryCatch({
+    body <- httr2::resp_body_json(response, simplifyVector = FALSE)
+    message <- body$payload$message
+    if (is.null(message)) body$message else message
+  }, error = function(e) NULL)
+  if (status == 204 || (status == 404 && !is.null(webApiMessage))) {
     stop(sprintf("Atlas has no cohort definition %d.", as.integer(atlasId)), call. = FALSE)
   }
+  if (status == 404) {
+    stop(sprintf("Nothing was found at %s (HTTP 404), so this is probably not the WebAPI address. Set PEGASUS_WEBAPI_URL.", url),
+         call. = FALSE)
+  }
   if (status %in% c(401, 403)) {
-    stop("Atlas refused the request (not authorized). A secured Atlas needs PEGASUS_WEBAPI_TOKEN.", call. = FALSE)
+    stop(sprintf("Atlas refused the request for %d (HTTP %d, not authorized). A secured Atlas needs PEGASUS_WEBAPI_TOKEN, ",
+                 as.integer(atlasId), status),
+         "and the token's user needs read access to the cohort definition.", call. = FALSE)
   }
   if (status >= 400) {
-    stop(sprintf("Atlas answered with HTTP status %d.", status), call. = FALSE)
+    stop(sprintf("Atlas answered %s with HTTP status %d%s.", url, status,
+                 if (is.null(webApiMessage)) "" else paste0(": ", webApiMessage)), call. = FALSE)
   }
   body <- tryCatch(
     httr2::resp_body_json(response, simplifyVector = FALSE),
-    error = function(e) stop("Atlas did not answer with JSON. Is the WebAPI address right?", call. = FALSE)
+    error = function(e) {
+      stop("The answer from ", url, " is not JSON (a sign-in page?). Check PEGASUS_WEBAPI_URL and PEGASUS_WEBAPI_TOKEN.",
+           call. = FALSE)
+    }
   )
   parseAtlasCohortResponse(body, atlasId)
 }

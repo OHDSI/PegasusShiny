@@ -189,7 +189,11 @@ phenotypeDetailUi <- function(id) {
           tags$div(
             tags$div(
               class = "d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2",
-              textOutput(ns("summary")),
+              tags$div(
+                class = "d-flex flex-wrap align-items-center gap-2",
+                textOutput(ns("summary"), inline = TRUE),
+                uiOutput(ns("selectionBar"), inline = TRUE)
+              ),
               shinyWidgets::radioGroupButtons(
                 ns("comparisonView"), NULL,
                 choiceNames = list(tagList(icon("chart-line"), " Plot"), tagList(icon("table"), " Table")),
@@ -207,7 +211,7 @@ phenotypeDetailUi <- function(id) {
                   radioButtons(ns("colorBy"), "Color by", choices = phenotypeColorByChoices, selected = "source", inline = TRUE),
                   scrollZoomSwitch(ns("scrollZoom"))
                 ),
-                helpText("Click a point to open its cohort definition. Switch to Table for the same evaluations as rows.")
+                helpText("Click a point to open its cohort definition, or drag a box around points to narrow the table to them.")
               ),
               bslib::nav_panel_hidden(
                 "table",
@@ -356,6 +360,57 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
       )
     })
 
+    # Points boxed on the plot narrow the table to those evaluations (cohort definition and evaluationKey). A new filter slice
+    # redraws the plot, which clears the box in the browser, so the selection is cleared with it.
+    selectedEvaluations <- reactiveVal(character(0))
+    observeEvent(filteredEvaluations(), selectedEvaluations(character(0)))
+    # Clearing also redraws the plot, to take the box away.
+    plotVersion <- reactiveVal(0)
+    observeEvent(input$clearSelection, {
+      selectedEvaluations(character(0))
+      plotVersion(plotVersion() + 1)
+    })
+    observeEvent(plotly::event_data("plotly_selected", source = scatterSource), {
+      selected <- plotly::event_data("plotly_selected", source = scatterSource)
+      keys <- if (is.null(selected) || NROW(selected) == 0) {
+        character(0)
+      } else {
+        parsed <- parsePointKey(selected$customdata)
+        ifelse(is.na(parsed$evaluation), NA_character_, paste(parsed$cohortDefinitionId, parsed$evaluation, sep = "#"))
+      }
+      selectedEvaluations(unique(keys[!is.na(keys)]))
+    }, ignoreNULL = FALSE)
+    observeEvent(input$showSelection, shinyWidgets::updateRadioGroupButtons(session, "comparisonView", selected = "table"))
+
+    tableEvaluations <- reactive({
+      data <- filteredEvaluations()
+      selected <- selectedEvaluations()
+      if (length(selected) == 0) {
+        return(data)
+      }
+      keys <- paste(data$cohortDefinitionId, evaluationKey(data$databaseId, data$evaluationType), sep = "#")
+      data[keys %in% selected, , drop = FALSE]
+    })
+
+    output$selectionBar <- renderUI({
+      count <- nrow(tableEvaluations())
+      if (length(selectedEvaluations()) == 0) {
+        return(NULL)
+      }
+      tags$span(
+        class = "badge text-bg-primary d-inline-flex align-items-center gap-2 fw-normal",
+        sprintf("%d selected", count),
+        if (!identical(input$comparisonView, "table")) {
+          tags$a(href = "#", class = "link-light",
+                 onclick = sprintf("Shiny.setInputValue('%s', Date.now()); return false;", session$ns("showSelection")),
+                 "View in table")
+        },
+        tags$a(href = "#", class = "link-light", title = "Show all evaluations again",
+               onclick = sprintf("Shiny.setInputValue('%s', Date.now()); return false;", session$ns("clearSelection")),
+               icon("xmark"), " Clear")
+      )
+    })
+
     output$summary <- renderText({
       data <- filteredEvaluations()
       sprintf(
@@ -368,6 +423,7 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
     output$scatter <- plotly::renderPlotly({
       detail <- details()
       req(detail, input$colorBy)
+      plotVersion()
       all <- detail$evaluations
       # Color slots come from all evaluations, so filtering does not repaint the remaining series.
       buildScatter(
@@ -380,7 +436,7 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
         cohortLevels = orderedLevels(all$cohortDefinitionName, character(0)),
         source = scatterSource,
         clickable = TRUE,
-        selectable = FALSE,
+        selectable = TRUE,
         emptyMessage = if (nrow(all) == 0) {
           "No cohort definition of this phenotype has been evaluated."
         } else {
@@ -402,7 +458,7 @@ phenotypeDetailServer <- function(id, connectionPool, databaseSchema, phenotypes
       detail <- details()
       req(detail)
       showTable(
-        evaluationTable(filteredEvaluations()),
+        evaluationTable(tableEvaluations()),
         "No evaluations match the current filters.",
         escape = FALSE,
         orderBy = "F1 %"

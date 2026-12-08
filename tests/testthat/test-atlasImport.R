@@ -10,6 +10,42 @@ test_that("webApiUrl prefers the configured address and otherwise derives it fro
   expect_null(webApiUrl(NULL, configured = ""))
 })
 
+test_that("parseAtlasConfigApiUrl reads the WebAPI address from Atlas's configuration", {
+  relative <- "var getUrl = window.location;
+    var baseUrl = getUrl.protocol + \"//\" + getUrl.host;
+    // configLocal.api = { url: 'http://old/WebAPI/' };
+    configLocal.api = {
+      name: \"Demo\",
+      url: baseUrl + '/WebAPI/'
+    };"
+  expect_equal(parseAtlasConfigApiUrl(relative, "https://atlas.example/#/home"), "https://atlas.example/WebAPI")
+  absolute <- "configLocal.api = { name: 'X', url: 'https://api.example/WebAPI/' };"
+  expect_equal(parseAtlasConfigApiUrl(absolute, "https://atlas.example"), "https://api.example/WebAPI")
+  rootOnly <- "configLocal.webAPIRoot = '/ohdsi/WebAPI/';"
+  expect_equal(parseAtlasConfigApiUrl(rootOnly, "https://host/atlas"), "https://host/ohdsi/WebAPI")
+  expect_null(parseAtlasConfigApiUrl("configLocal.api = { url: someFunction() };", "https://host"))
+  expect_null(parseAtlasConfigApiUrl(NULL, "https://host"))
+})
+
+test_that("resolveWebApi tries the configured, discovered and guessed addresses in turn", {
+  probe <- function(url) if (url == "https://host/WebAPI") "2.14.0" else NULL
+  noConfig <- function(url) NULL
+  found <- resolveWebApi("https://host/atlas/#/home", configured = "", probe = probe, readText = noConfig)
+  expect_equal(found$url, "https://host/WebAPI")
+  expect_equal(found$version, "2.14.0")
+
+  discovered <- resolveWebApi(
+    "https://atlas.example/", configured = "",
+    probe = function(url) if (url == "https://api.example/WebAPI") "2.13" else NULL,
+    readText = function(url) "configLocal.api = { url: 'https://api.example/WebAPI/' };"
+  )
+  expect_equal(discovered$url, "https://api.example/WebAPI")
+
+  missing <- resolveWebApi("https://nowhere/atlas", configured = "", probe = function(url) NULL, readText = noConfig)
+  expect_null(missing$url)
+  expect_true("https://nowhere/WebAPI" %in% missing$tried)
+})
+
 test_that("parseAtlasIds reads lists of ids and Atlas links", {
   expect_equal(parseAtlasIds("12, 34 34;56")$ids, c(12L, 34L, 56L))
   expect_equal(parseAtlasIds("https://host/atlas/#/cohortdefinition/789/definition")$ids, 789L)

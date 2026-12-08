@@ -451,27 +451,47 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
         error = function(e) NULL
       )
     })
-    atlasApi <- reactive(webApiUrl(atlasBaseUrl()))
+    # The WebAPI is found on the first lookup (see resolveWebApi), not when the page opens, so a slow or unreachable
+    # Atlas does not hold up the tab.
+    atlasApi <- reactiveVal(NULL)
     atlasLookups <- reactiveVal(list())
+    hasAtlasSetting <- reactive(!is.null(webApiUrl(atlasBaseUrl())))
 
     output$atlasSource <- renderUI({
       api <- atlasApi()
-      if (is.null(api)) {
+      if (!hasAtlasSetting()) {
         tags$div(
           class = "alert alert-info py-2 small",
           "No Atlas is configured (set PEGASUS_WEBAPI_URL, or fill atlas_instance), so cohort definitions can only be pasted."
         )
+      } else if (is.null(api)) {
+        NULL
+      } else if (is.null(api$url)) {
+        tags$div(
+          class = "alert alert-danger py-2 small",
+          "No Atlas WebAPI answered at: ", tags$code(paste(api$tried, collapse = ", ")), ". ",
+          "Set PEGASUS_WEBAPI_URL to the WebAPI address (the one Atlas's own requests go to, usually ending in /WebAPI)."
+        )
       } else {
-        tags$p(class = "small text-muted", "Reading from ", tags$code(api))
+        tags$p(class = "small text-muted", "Reading from ", tags$code(api$url), sprintf(" (WebAPI %s)", api$version))
       }
     })
 
     observeEvent(input$fetchAtlas, {
-      api <- atlasApi()
-      if (is.null(api)) {
+      if (!hasAtlasSetting()) {
         showNotification("No Atlas is configured.", type = "error")
         return()
       }
+      resolved <- atlasApi()
+      if (is.null(resolved) || is.null(resolved$url)) {
+        resolved <- withProgress(message = "Finding the Atlas WebAPI", cachedResolveWebApi(atlasBaseUrl()))
+        atlasApi(resolved)
+      }
+      if (is.null(resolved$url)) {
+        atlasLookups(list())
+        return()
+      }
+      api <- resolved$url
       parsed <- parseAtlasIds(input$atlasIds)
       if (length(parsed$invalid) > 0) {
         showNotification(paste("Not an Atlas cohort ID:", paste(parsed$invalid, collapse = ", ")), type = "warning")

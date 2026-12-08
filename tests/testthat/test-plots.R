@@ -158,6 +158,11 @@ test_that("scatter points carry phenotype and cohort definition ids", {
   expect_equal(keys$phenotypeId, c(3L, 4L))
   expect_equal(keys$cohortDefinitionId, c(31L, NA))
   expect_equal(parsePointKey("7")$phenotypeId, 7L)
+  expect_true(is.na(keys$evaluation[1]))
+
+  withEvaluation <- parsePointKey(pointKey(3L, 31L, evaluationKey(2L, "KEEPER: llm")))
+  expect_equal(withEvaluation$cohortDefinitionId, 31L)
+  expect_equal(withEvaluation$evaluation, "2|KEEPER: llm")
 })
 
 test_that("plots are limited to the percentage range and only zoom with the wheel when asked", {

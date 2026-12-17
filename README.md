@@ -24,7 +24,7 @@ Its cohort definitions box takes Circe JSON, pasted or imported from Atlas by co
 
 ## Logging in
 
-On Posit Connect the user comes from Connect, so an anonymous visitor cannot save a phenotype or launch a run. Set `PEGASUS_LOGIN_URL` to Connect's login page, with `{returnTo}` where the address to return to goes, and the app shows "Log in" buttons. Before leaving for the login page, the refinement's name and definition are stored in the browser's localStorage (never sent to the server) and are restored, for up to a day, when the user returns signed in. The chat conversation is not restored.
+On Posit Connect the user comes from Connect, so an anonymous visitor cannot save a phenotype or launch a run. Set `PEGASUS_LOGIN_URL` to Connect's login page, with `{returnTo}` where the address to return to goes (Connect's own parameter for this is `url`, for example `https://connect.example.org/<login path>?url={returnTo}`), and the app shows "Log in" buttons. Before leaving for the login page, the refinement's name and definition are stored in the browser's localStorage (never sent to the server) and are restored, for up to a day, when the user returns signed in. The chat conversation is not restored.
 
 ## Tests
 

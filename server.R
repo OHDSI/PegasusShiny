@@ -176,6 +176,7 @@ function(input, output, session) {
     connectionPool = connectionPool,
     databaseSchema = config$databaseSchema,
     userName = getUserName(session),
+    loginUrl = getLoginUrl(),
     phenotypes = phenotypes,
     refreshPhenotypes = refreshPhenotypes,
     onRefine = refineForLaunch,
@@ -192,6 +193,9 @@ function(input, output, session) {
     phenotypes = phenotypes,
     refreshPhenotypes = refreshPhenotypes,
     cloneSource = cloneSource,
+    loginUrl = getLoginUrl(),
+    storedDraft = reactive(input$pegasusStoredDraft),
+    onDraftRestored = showRefinementWizard,
     onSaved = phenotypeSaved,
     prefill = createPrefill
   )

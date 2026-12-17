@@ -30,6 +30,10 @@ PEGASUS_LLM_API_KEY=<api key>
 PEGASUS_LLM_MODEL=o3
 PEGASUS_LLM_API_VERSION=2024-12-01-preview
 
+# Login page for anonymous visitors (optional, shows "Log in" buttons). "{returnTo}" is replaced with the app's own address.
+# On Connect this is the server's login page with a return parameter; check the exact form for your Connect version.
+# PEGASUS_LOGIN_URL=https://connect.example.org/__login__/?returnto={returnTo}
+
 # User name when not running on RConnect
 PEGASUS_DEFAULT_USER=developer
 

@@ -74,8 +74,11 @@ createUi <- function(id) {
 
 # prefill is NULL or list(name, definition, nonce): another tab (Run Pegasus) sends a name and an initial definition and
 # the refinement starts straight away, as if they had been entered here and Start pressed.
+# loginUrl (see getLoginUrl) adds a login button for anonymous users; the draft is stashed in the browser before leaving
+# and arrives again as storedDraft (list(name, definition)) once the user is back signed in, when onDraftRestored is called.
 createServer <- function(id, connectionPool, databaseSchema, llmConfig, systemPrompt, userName, phenotypes, refreshPhenotypes,
-                         cloneSource = reactiveVal(NULL), onSaved = function(phenotypeId) NULL, prefill = reactiveVal(NULL)) {
+                         cloneSource = reactiveVal(NULL), onSaved = function(phenotypeId) NULL, prefill = reactiveVal(NULL),
+                         loginUrl = NULL, storedDraft = reactive(NULL), onDraftRestored = function() NULL) {
   moduleServer(id, function(input, output, session) {
     client <- NULL
     toolCalledThisTurn <- FALSE
@@ -157,7 +160,13 @@ createServer <- function(id, connectionPool, databaseSchema, llmConfig, systemPr
 
     output$creator <- renderUI({
       if (is.null(userName)) {
-        tags$div(class = "alert alert-danger", "You are not logged in. Saving is disabled.")
+        tags$div(
+          class = "alert alert-danger",
+          if (is.null(loginUrl)) "You are not logged in. Saving is disabled." else
+            "You are not logged in. Log in to save; your draft will be kept and brought back.",
+          loginButton(loginUrl, "Log in to save", nameId = session$ns("saveName"), definitionId = session$ns("definition"),
+                      class = "btn btn-primary btn-sm d-block mt-2")
+        )
       } else {
         tags$p(class = "text-muted", paste("Will be saved as:", userName))
       }
@@ -301,6 +310,22 @@ createServer <- function(id, connectionPool, databaseSchema, llmConfig, systemPr
     })
 
     observeEvent(input$startOver, reset(keepClone = TRUE))
+
+    # Back from logging in: the draft goes into the review form. The conversation itself cannot be restored.
+    observeEvent(storedDraft(), {
+      draft <- storedDraft()
+      if (is.null(userName) || !isValidDraft(draft)) {
+        return()
+      }
+      session$sendCustomMessage("pegasusClearDraft", list())
+      reset()
+      updateTextInput(session, "saveName", value = draftName(draft))
+      updateTextAreaInput(session, "definition", value = draft$definition)
+      bslib::nav_select("wizard", "refine")
+      onDraftRestored()
+      showNotification("Your draft was restored. You can edit it and save; the earlier conversation was not kept.",
+                       type = "message")
+    })
 
     observeEvent(input$save, {
       if (is.null(userName)) {

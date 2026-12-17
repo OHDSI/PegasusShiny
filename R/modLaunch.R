@@ -361,7 +361,7 @@ launchTabUi <- function() {
 # refined phenotype is saved.
 launchServer <- function(id, connectionPool, databaseSchema, userName, phenotypes, refreshPhenotypes,
                          onRefine = function(name, definition) NULL, preselect = reactiveVal(NULL),
-                         llmConfig = NULL) {
+                         llmConfig = NULL, loginUrl = NULL) {
   moduleServer(id, function(input, output, session) {
     requestsVersion <- reactiveVal(0)
     signedIn <- !is.null(userName)
@@ -658,7 +658,7 @@ launchServer <- function(id, connectionPool, databaseSchema, userName, phenotype
 
     output$userNote <- renderUI({
       if (signedIn) tags$span(class = "text-muted small", paste("Requested as:", userName)) else
-        tags$span(class = "text-danger small", "You are not logged in. Launching is disabled.")
+        tags$span(class = "text-danger small", "You are not logged in. Launching is disabled. ", loginButton(loginUrl, class = "btn btn-primary btn-sm ms-2"))
     })
 
     # The databases the data model knows (database_meta_data), which are the ones a run has been made against before.

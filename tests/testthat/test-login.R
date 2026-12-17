@@ -26,3 +26,7 @@ test_that("loginButton is hidden without a login URL and carries the ids otherwi
   expect_match(html, 'data-definition-id="create-definition"', fixed = TRUE)
   expect_match(html, "pegasusLogin(this)", fixed = TRUE)
 })
+
+test_that("custom message handlers take one argument, as Shiny requires", {
+  expect_match(loginScript, "addCustomMessageHandler\\('pegasusClearDraft', function\\(message\\)")
+})

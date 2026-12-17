@@ -74,7 +74,7 @@ function pegasusLogin(button) {
 }
 if (window.jQuery) {
   jQuery(document).on('shiny:connected', function() {
-    Shiny.addCustomMessageHandler('pegasusClearDraft', function() {
+    Shiny.addCustomMessageHandler('pegasusClearDraft', function(message) {
       try { localStorage.removeItem(pegasusDraftKey); } catch (e) {}
     });
     try {
